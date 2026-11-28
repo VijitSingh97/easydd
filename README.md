@@ -79,9 +79,11 @@ that an image is bootable, authentic, or suitable for your hardware. Use a
 trusted image and verify its published checksum before writing. Extract other
 compressed downloads first; `.dmg`, `.zip`, and `.gz` files are not raw images.
 
-An `.xz` image is decompressed, with a progress bar, into a hidden `.easydd-*`
-folder beside it before any disk is offered, so its integrity check completes
-before anything is written. That folder needs write access and free space for
+An `.xz` image is first checked against the attached disks, using the size
+recorded inside the file, so a missing or too-small disk is reported before any
+time is spent decompressing. It is then decompressed, with a progress bar, into
+a hidden `.easydd-*` folder beside it before any disk is offered, so its
+integrity check completes before anything is written. That folder needs write access and free space for
 the full uncompressed image. The decompressed copy then gets the same checks as
 a raw image, and is deleted when easydd exits, including after cancellation,
 failure, or closing the terminal.
@@ -130,7 +132,7 @@ brew install python@3.13 pv
 export PATH="$(brew --prefix python@3.13)/libexec/bin:$HOME/.local/bin:$PATH"
 git clone https://github.com/VijitSingh97/easydd.git
 cd easydd
-git checkout v0.0.4
+git checkout v0.0.5
 make install PREFIX="$HOME/.local"
 ```
 
@@ -156,8 +158,9 @@ make test
 
 Python standard-library tests mock disk discovery, administrator authentication,
 unmounting, progress processes, and `dd`. They exercise internal/startup/source
-exclusion, multi-store APFS, invalid images, `.xz` decompression and cleanup,
-corrupt or truncated `.xz` files, changed targets, cancellations, and writer
+exclusion, multi-store APFS, invalid images, `.xz` size detection, disk checks
+before decompression, `.xz` decompression and cleanup, corrupt or truncated
+`.xz` files, changed targets, cancellations, and writer
 failures. CI runs on macOS 15 and the latest macOS runner. Manual CI runs
 also smoke-test the public Homebrew installation.
 

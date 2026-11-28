@@ -132,13 +132,64 @@ class EasyDDTests(unittest.TestCase):
             return types.SimpleNamespace(stdout=stdin, wait=lambda: status)
         return types.SimpleNamespace(Popen=popen, PIPE=subprocess.PIPE)
 
+    @staticmethod
+    def xz_stub(index):
+        index += b"\0" * (-len(index) % 4) + b"\0\0\0\0"
+        footer = b"\0\0\0\0" + (len(index) // 4 - 1).to_bytes(4, "little") + b"\0\0YZ"
+        return b"\xfd7zXZ\0" + b"\0" * 22 + index + footer
+
+    def test_xz_floor_reads_uncompressed_size_without_decompressing(self):
+        raw = b"\0" * (4096 * 3 + 512)
+        two = lzma.compress(b"\0" * 4096) + lzma.compress(raw)
+        bogus_footer = bytearray(lzma.compress(raw))
+        bogus_footer[-8:-4] = b"\xff\xff\xff\xff"
+        cases = (
+            ("single", lzma.compress(b"\0" * 8192), 8192),
+            ("rounds down", lzma.compress(raw), 12288),
+            ("many blocks", lzma.compress(b"\0" * 8192, preset=0 | lzma.PRESET_EXTREME,
+                                          check=lzma.CHECK_CRC32), 8192),
+            ("last stream only", two, 12288),
+            ("stream padding", lzma.compress(raw) + b"\0" * 4, 0),
+            ("truncated", lzma.compress(raw)[:-16], 0),
+            ("bogus index size", bytes(bogus_footer), 0),
+            ("garbage", b"\xfd7zXZ\x00" + b"garbage" * 10, 0),
+            ("too short", b"\xfd7zXZ\x00", 0),
+            ("sane stub", self.xz_stub(b"\0\x01\x10\x80\x80\x40"), 1 << 20),
+            ("ten-byte integer", self.xz_stub(b"\0\x01\x10" + b"\x80" * 9 + b"\x01"), 0),
+            ("endless integer", self.xz_stub(b"\0\x01" + b"\xff" * 60000), 0),
+        )
+        for name, data, expected in cases:
+            with self.subTest(name=name):
+                self.assertEqual(EASY["xz_floor"](self.image(f"{name.replace(' ', '-')}.img.xz", data)), expected)
+
+    def test_main_checks_disks_before_decompressing_xz(self):
+        image = self.image("disk.img.xz", lzma.compress(b"\0" * 8192))
+        eligible = mock.Mock(return_value=[])
+        fake_stdin = mock.Mock()
+        fake_stdin.isatty.return_value = True
+        with mock.patch.object(sys, "argv", ["easydd", str(image)]), \
+                mock.patch.object(sys, "platform", "darwin"), \
+                mock.patch.object(sys, "stdin", fake_stdin), \
+                mock.patch.object(os, "geteuid", return_value=501), \
+                mock.patch.object(EASY["shutil"], "which", return_value="/fake/pv"), \
+                mock.patch("builtins.print") as printing, \
+                mock.patch.dict(EASY, {"eligible_disks": eligible}):
+            with self.assertRaisesRegex(Error, "No eligible"):
+                EASY["main"]()
+        eligible.assert_called_once_with(image, 8192)
+        self.assertFalse(any("Decompressing" in str(call) for call in printing.call_args_list))
+        self.assertEqual(list(self.directory.iterdir()), [image])
+
     def test_main_decompresses_xz_beside_source_and_cleans_up(self):
-        raw = b"raw\0" + b"\0" * 1020
+        raw = b"raw\0" + b"\0" * 8188
         image = self.image("disk.IMG.xz", lzma.compress(raw))
         calls, seen = [], []
 
         def eligible(path, size):
-            seen.append((path.parent.parent, path.name, path.read_bytes(), size))
+            if path == image:
+                seen.append((path.parent, path.name, size, None))
+                return [self.disk()]
+            seen.append((path.parent.parent, path.name, size, path.read_bytes()))
             return []
 
         fake_stdin = mock.Mock()
@@ -156,7 +207,8 @@ class EasyDDTests(unittest.TestCase):
                 }):
             with self.assertRaisesRegex(Error, "No eligible"):
                 EASY["main"]()
-        self.assertEqual(seen, [(self.directory, "disk.IMG", raw, 1024)])
+        self.assertEqual(seen, [(self.directory, "disk.IMG.xz", 8192, None),
+                                (self.directory, "disk.IMG", 8192, raw)])
         self.assertEqual(calls[0][-2:], ["--size", str(image.stat().st_size)])
         self.assertEqual(list(self.directory.iterdir()), [image])
 
@@ -177,7 +229,8 @@ class EasyDDTests(unittest.TestCase):
                 mock.patch.object(os, "geteuid", return_value=501), \
                 mock.patch.object(EASY["shutil"], "which", return_value="/fake/pv"), \
                 mock.patch("builtins.print"), \
-                mock.patch.dict(EASY, {"subprocess": self.passthrough_pv([]), "flash": hangup}):
+                mock.patch.dict(EASY, {"subprocess": self.passthrough_pv([]), "flash": hangup,
+                                       "eligible_disks": mock.Mock(return_value=[self.disk()])}):
             with self.assertRaises(KeyboardInterrupt):
                 EASY["main"]()
         self.assertEqual(list(self.directory.iterdir()), [image])
