@@ -1,8 +1,8 @@
 class Easydd < Formula
   desc "Write raw images to external macOS disks with a progress bar"
   homepage "https://github.com/VijitSingh97/easydd"
-  url "https://github.com/VijitSingh97/easydd/archive/refs/tags/v0.0.5.tar.gz"
-  sha256 "d062c0e46efa4c81cc2c1afdda1cb73430bdfdd385315a31c0ed8391186895ba"
+  url "https://github.com/VijitSingh97/easydd/archive/refs/tags/v0.0.6.tar.gz"
+  sha256 "920b31f8b18ead90571e1be8360de569cdc67207cea2f964763e8c5b0b674f9f"
   license "MIT"
 
   depends_on macos: :sonoma
@@ -17,7 +17,7 @@ class Easydd < Formula
   end
 
   test do
-    assert_match "easydd 0.0.5", shell_output("#{bin}/easydd --version")
+    assert_match "easydd 0.0.6", shell_output("#{bin}/easydd --version")
     assert_match "Write a raw image", shell_output("#{bin}/easydd --help")
     (testpath/"invalid.txt").write "This is not a disk image."
     assert_match "Invalid file type", shell_output("#{bin}/easydd #{testpath}/invalid.txt 2>&1", 1)
