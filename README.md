@@ -83,10 +83,13 @@ An `.xz` image is first checked against the attached disks, using the size
 recorded inside the file, so a missing or too-small disk is reported before any
 time is spent decompressing. It is then decompressed, with a progress bar, into
 a hidden `.easydd-*` folder beside it before any disk is offered, so its
-integrity check completes before anything is written. That folder needs write access and free space for
-the full uncompressed image. The decompressed copy then gets the same checks as
-a raw image, and is deleted when easydd exits, including after cancellation,
-failure, or closing the terminal.
+integrity check completes before anything is written. That folder needs write
+access and free space for the full uncompressed image. Decompression stops with
+an error if the image grows past the largest eligible disk, or past the free
+space beside it while keeping 1 GiB free, so a hostile or mislabeled file cannot
+fill your startup disk. The decompressed copy then gets the same checks as a raw
+image, and is deleted when easydd exits, including after cancellation, failure,
+or closing the terminal.
 
 ### Progress and interruption
 
@@ -132,7 +135,7 @@ brew install python@3.13 pv
 export PATH="$(brew --prefix python@3.13)/libexec/bin:$HOME/.local/bin:$PATH"
 git clone https://github.com/VijitSingh97/easydd.git
 cd easydd
-git checkout v0.0.5
+git checkout v0.0.6
 make install PREFIX="$HOME/.local"
 ```
 
@@ -159,8 +162,8 @@ make test
 Python standard-library tests mock disk discovery, administrator authentication,
 unmounting, progress processes, and `dd`. They exercise internal/startup/source
 exclusion, multi-store APFS, invalid images, `.xz` size detection, disk checks
-before decompression, `.xz` decompression and cleanup, corrupt or truncated
-`.xz` files, changed targets, cancellations, and writer
+before decompression, `.xz` decompression and cleanup, decompression size
+limits, corrupt or truncated `.xz` files, changed targets, cancellations, and writer
 failures. CI runs on macOS 15 and the latest macOS runner. Manual CI runs
 also smoke-test the public Homebrew installation.
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.6 — 2026-11-28
+
+- Stop decompressing an `.xz` image once it grows past the largest eligible disk or the free space beside the file (keeping 1 GiB free). A hostile or mislabeled file can no longer fill the startup disk, and an image too large for every disk fails early.
+
 ## 0.0.5 — 2026-11-28
 
 - Check for an eligible disk before decompressing an `.xz` image, using the uncompressed size recorded in the file. A missing or too-small disk is now reported immediately instead of after the full decompression.

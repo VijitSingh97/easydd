@@ -13,9 +13,10 @@ import subprocess
 import sys
 import tempfile
 
-VERSION = "0.0.5"
+VERSION = "0.0.6"
 COMPRESSED = (".img.xz", ".iso.xz")
-NO_DISKS = "No eligible external disks. Targets must be writable, large enough, and separate from the startup/source disks."
+FREE_RESERVE = 1 << 30
+NO_DISKS ="No eligible external disks. Targets must be writable, large enough, and separate from the startup/source disks."
 DISKUTIL = "/usr/sbin/diskutil"
 WHOLE_DISK = re.compile(r"disk[0-9]+\Z")
 PARTITION = re.compile(r"/dev/disk[0-9]+(?:s[0-9]+)*\Z")
@@ -208,7 +209,7 @@ def xz_floor(image):
     return total - total % 4096 if index[:1] == b"\0" else 0
 
 
-def decompress(image, directory, pv):
+def decompress(image, directory, pv, limit):
     with open_file(image) as compressed:
         metadata = os.fstat(compressed.fileno())
         if not stat.S_ISREG(metadata.st_mode):
@@ -219,7 +220,12 @@ def decompress(image, directory, pv):
                                   stdin=compressed, stdout=subprocess.PIPE)
         try:
             with lzma.open(reader.stdout, format=lzma.FORMAT_XZ) as source, open(raw, "xb") as target:
-                shutil.copyfileobj(source, target, 4 << 20)
+                written = 0
+                while chunk := source.read(4 << 20):
+                    written += len(chunk)
+                    if written > limit:
+                        raise Error("The image expands beyond the largest attached disk or the free space beside it; stopped.")
+                    target.write(chunk)
         except lzma.LZMAError as exc:
             raise Error("The .xz file is corrupt or not an xz stream.") from exc
         finally:
@@ -283,12 +289,15 @@ def main():
     image = args.image.absolute()
     if image.name.lower().endswith(COMPRESSED):
         pv = progress_tool()
-        if not eligible_disks(image, xz_floor(image)):
+        disks = eligible_disks(image, xz_floor(image))
+        if not disks:
             raise Error(NO_DISKS)
         # Beside the source, so the source-disk protection covers the decompressed copy.
         with tempfile.TemporaryDirectory(prefix=".easydd-", dir=image.parent) as directory:
             print(f"Decompressing {label(image.name)}", flush=True)
-            return flash(decompress(image, Path(directory), pv))
+            limit = min(max(disk["TotalSize"] for disk in disks),
+                        shutil.disk_usage(directory).free - FREE_RESERVE)
+            return flash(decompress(image, Path(directory), pv, limit))
     flash(image)
 
 
