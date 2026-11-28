@@ -188,7 +188,7 @@ class EasyDDTests(unittest.TestCase):
         def eligible(path, size):
             if path == image:
                 seen.append((path.parent, path.name, size, None))
-                return [self.disk()]
+                return [self.disk(TotalSize=1 << 20)]
             seen.append((path.parent.parent, path.name, size, path.read_bytes()))
             return []
 
@@ -235,6 +235,73 @@ class EasyDDTests(unittest.TestCase):
                 EASY["main"]()
         self.assertEqual(list(self.directory.iterdir()), [image])
 
+    def test_decompress_stops_exactly_at_the_size_limit(self):
+        size = 9 << 20
+        image = self.image("big.img.xz", lzma.compress(b"\0" * size))
+        for limit, allowed in ((size, True), (size - 1, False)):
+            output = self.directory / f"out-{limit}"
+            output.mkdir()
+            with self.subTest(limit=limit), \
+                    mock.patch.dict(EASY, {"subprocess": self.passthrough_pv([])}):
+                if allowed:
+                    self.assertEqual(EASY["decompress"](image, output, "/fake/pv", limit).stat().st_size, size)
+                else:
+                    with self.assertRaisesRegex(Error, "expands beyond"):
+                        EASY["decompress"](image, output, "/fake/pv", limit)
+
+    def test_main_bounds_decompression_by_disk_size_and_free_space(self):
+        reserve = EASY["FREE_RESERVE"]
+        cases = (
+            ("small disk", 4096, 1 << 40),
+            ("little free space", 1 << 40, reserve + 4096),
+            ("free space below reserve", 1 << 40, 0),
+        )
+        for name, disk_size, free in cases:
+            image = self.image(f"{name.replace(' ', '-')}.img.xz", lzma.compress(b"\0" * (1 << 20)))
+            fake_stdin = mock.Mock()
+            fake_stdin.isatty.return_value = True
+            with self.subTest(name=name), \
+                    mock.patch.object(sys, "argv", ["easydd", str(image)]), \
+                    mock.patch.object(sys, "platform", "darwin"), \
+                    mock.patch.object(sys, "stdin", fake_stdin), \
+                    mock.patch.object(os, "geteuid", return_value=501), \
+                    mock.patch.object(EASY["shutil"], "which", return_value="/fake/pv"), \
+                    mock.patch.object(EASY["shutil"], "disk_usage",
+                                      return_value=types.SimpleNamespace(free=free)), \
+                    mock.patch("builtins.print"), \
+                    mock.patch.dict(EASY, {
+                        "subprocess": self.passthrough_pv([]),
+                        "eligible_disks": mock.Mock(return_value=[self.disk(TotalSize=disk_size)]),
+                        "flash": mock.Mock(side_effect=AssertionError("flash ran")),
+                    }):
+                with self.assertRaisesRegex(Error, "expands beyond"):
+                    EASY["main"]()
+            self.assertEqual(sorted(path.name for path in self.directory.iterdir() if path.name.startswith(".")), [])
+            image.unlink()
+
+    def test_main_allows_an_image_that_fits_only_the_largest_disk(self):
+        raw = b"\0" * (1 << 20)
+        image = self.image("disk.img.xz", lzma.compress(raw))
+        flashed = []
+        fake_stdin = mock.Mock()
+        fake_stdin.isatty.return_value = True
+        disks = [self.disk("disk8", TotalSize=4096), self.disk("disk9", TotalSize=1 << 30)]
+        with mock.patch.object(sys, "argv", ["easydd", str(image)]), \
+                mock.patch.object(sys, "platform", "darwin"), \
+                mock.patch.object(sys, "stdin", fake_stdin), \
+                mock.patch.object(os, "geteuid", return_value=501), \
+                mock.patch.object(EASY["shutil"], "which", return_value="/fake/pv"), \
+                mock.patch.object(EASY["shutil"], "disk_usage",
+                                  return_value=types.SimpleNamespace(free=1 << 40)), \
+                mock.patch("builtins.print"), \
+                mock.patch.dict(EASY, {
+                    "subprocess": self.passthrough_pv([]),
+                    "eligible_disks": mock.Mock(return_value=disks),
+                    "flash": lambda path: flashed.append(path.read_bytes()),
+                }):
+            EASY["main"]()
+        self.assertEqual(flashed, [raw])
+
     def test_decompress_rejects_corrupt_truncated_or_failed_xz(self):
         good = lzma.compress(b"\0" * 512)
         cases = (
@@ -250,7 +317,7 @@ class EasyDDTests(unittest.TestCase):
             with self.subTest(number=number), \
                     mock.patch.dict(EASY, {"subprocess": self.passthrough_pv([], status)}), \
                     self.assertRaises((Error, EOFError)):
-                EASY["decompress"](image, output, "/fake/pv")
+                EASY["decompress"](image, output, "/fake/pv", 1 << 30)
 
     def test_backing_disks_resolves_all_apfs_physical_stores(self):
         volume = {"APFSPhysicalStores": [
