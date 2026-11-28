@@ -83,8 +83,8 @@ An `.xz` image is decompressed, with a progress bar, into a hidden `.easydd-*`
 folder beside it before any disk is offered, so its integrity check completes
 before anything is written. That folder needs write access and free space for
 the full uncompressed image. The decompressed copy then gets the same checks as
-a raw image, and is deleted when easydd exits, including after cancellation or
-failure.
+a raw image, and is deleted when easydd exits, including after cancellation,
+failure, or closing the terminal.
 
 ### Progress and interruption
 
@@ -96,7 +96,7 @@ Keep the image unchanged and the disk connected throughout the operation.
 Rechecking cannot lock the physical hardware against unplugging or replacement.
 
 Press **Ctrl+C** to cancel. easydd waits for the writer to stop before returning
-the terminal. A cancelled or failed write may leave the disk with an incomplete
+the terminal. Closing the terminal window is handled the same way. A cancelled or failed write may leave the disk with an incomplete
 image. It does not attempt to restore overwritten data. If ejection fails after
 a completed write, eject the disk manually before disconnecting it.
 
@@ -130,7 +130,7 @@ brew install python@3.13 pv
 export PATH="$(brew --prefix python@3.13)/libexec/bin:$HOME/.local/bin:$PATH"
 git clone https://github.com/VijitSingh97/easydd.git
 cd easydd
-git checkout v0.0.3
+git checkout v0.0.4
 make install PREFIX="$HOME/.local"
 ```
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.4 — 2026-11-28
+
+- Closing the terminal now behaves like Ctrl+C: easydd deletes the temporary decompressed copy of an `.xz` image instead of leaving it behind, and waits for an in-progress write to stop.
+
 ## 0.0.3 — 2026-11-28
 
 - Accept xz-compressed `.img.xz` and `.iso.xz` images. easydd decompresses them with a progress bar into a temporary folder beside the source, verifies them fully before offering disks, and deletes the copy on exit.
