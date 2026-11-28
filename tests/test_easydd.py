@@ -1,4 +1,5 @@
 import io
+import lzma
 import os
 from pathlib import Path
 import runpy
@@ -122,6 +123,58 @@ class EasyDDTests(unittest.TestCase):
             EASY["validate_image"](self.image("archive.img", tar))
         with self.assertRaises(Error):
             EASY["validate_image"](self.image("container.iso", b"koly" + b"\0" * 508))
+
+    @staticmethod
+    def passthrough_pv(calls, status=0):
+        def popen(args, stdin, stdout):
+            calls.append(args)
+            return types.SimpleNamespace(stdout=stdin, wait=lambda: status)
+        return types.SimpleNamespace(Popen=popen, PIPE=subprocess.PIPE)
+
+    def test_main_decompresses_xz_beside_source_and_cleans_up(self):
+        raw = b"raw\0" + b"\0" * 1020
+        image = self.image("disk.IMG.xz", lzma.compress(raw))
+        calls, seen = [], []
+
+        def eligible(path, size):
+            seen.append((path.parent.parent, path.name, path.read_bytes(), size))
+            return []
+
+        fake_stdin = mock.Mock()
+        fake_stdin.isatty.return_value = True
+        with mock.patch.object(sys, "argv", ["easydd", str(image)]), \
+                mock.patch.object(sys, "platform", "darwin"), \
+                mock.patch.object(sys, "stdin", fake_stdin), \
+                mock.patch.object(os, "geteuid", return_value=501), \
+                mock.patch.object(EASY["shutil"], "which", return_value="/fake/pv"), \
+                mock.patch("builtins.print"), \
+                mock.patch.dict(EASY, {
+                    "subprocess": self.passthrough_pv(calls),
+                    "eligible_disks": eligible,
+                    "write_image": mock.Mock(side_effect=AssertionError("writer ran")),
+                }):
+            with self.assertRaisesRegex(Error, "No eligible"):
+                EASY["main"]()
+        self.assertEqual(seen, [(self.directory, "disk.IMG", raw, 1024)])
+        self.assertEqual(calls[0][-2:], ["--size", str(image.stat().st_size)])
+        self.assertEqual(list(self.directory.iterdir()), [image])
+
+    def test_decompress_rejects_corrupt_truncated_or_failed_xz(self):
+        good = lzma.compress(b"\0" * 512)
+        cases = (
+            (b"\xfd7zXZ\x00" + b"garbage" * 10, 0),
+            (good[:-16], 0),
+            (lzma.compress(b"\0" * 512, format=lzma.FORMAT_ALONE), 0),
+            (good, 1),
+        )
+        for number, (data, status) in enumerate(cases):
+            output = self.directory / f"out{number}"
+            output.mkdir()
+            image = self.image(f"bad{number}.img.xz", data)
+            with self.subTest(number=number), \
+                    mock.patch.dict(EASY, {"subprocess": self.passthrough_pv([], status)}), \
+                    self.assertRaises((Error, EOFError)):
+                EASY["decompress"](image, output, "/fake/pv")
 
     def test_backing_disks_resolves_all_apfs_physical_stores(self):
         volume = {"APFSPhysicalStores": [

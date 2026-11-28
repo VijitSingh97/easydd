@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.0.3 — 2026-11-28
+
+- Accept xz-compressed `.img.xz` and `.iso.xz` images. easydd decompresses them with a progress bar into a temporary folder beside the source, verifies them fully before offering disks, and deletes the copy on exit.
+- Complete `.img.xz` and `.iso.xz` filenames in zsh. Previously, a directory matching the typed prefix hid them.
+
 ## 0.0.2 — 2026-10-06
 
 - Resolve APFS startup and source partitions through their whole physical parents.
