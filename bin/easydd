@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Write a raw image to an explicitly confirmed external macOS disk."""
 import argparse
+import lzma
 import os
 from pathlib import Path
 import plistlib
@@ -10,8 +11,10 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 
-VERSION = "0.0.2"
+VERSION = "0.0.3"
+COMPRESSED = (".img.xz", ".iso.xz")
 DISKUTIL = "/usr/sbin/diskutil"
 WHOLE_DISK = re.compile(r"disk[0-9]+\Z")
 PARTITION = re.compile(r"/dev/disk[0-9]+(?:s[0-9]+)*\Z")
@@ -144,7 +147,7 @@ def size_label(size):
 
 def validate_image(image):
     if image.suffix.lower() not in (".img", ".iso"):
-        raise Error("Invalid file type. Use an uncompressed raw .img or .iso image.")
+        raise Error("Invalid file type. Use a raw .img or .iso image, or an .img.xz or .iso.xz file.")
     source = os.fdopen(os.open(image, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), "rb", buffering=0)
     metadata = os.fstat(source.fileno())
     if not stat.S_ISREG(metadata.st_mode) or metadata.st_size == 0 or metadata.st_size % 512:
@@ -161,6 +164,37 @@ def validate_image(image):
         source.close()
         raise Error("Archives and DMG containers are unsupported; use a raw image.")
     return source, metadata
+
+
+def decompress(image, directory, pv):
+    with os.fdopen(os.open(image, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), "rb") as compressed:
+        metadata = os.fstat(compressed.fileno())
+        if not stat.S_ISREG(metadata.st_mode):
+            raise Error("The image must be a regular file.")
+        raw = directory / image.stem
+        reader = subprocess.Popen([pv, "--progress", "--timer", "--eta", "--rate", "--bytes",
+                                   "--size", str(metadata.st_size)],
+                                  stdin=compressed, stdout=subprocess.PIPE)
+        try:
+            with lzma.open(reader.stdout, format=lzma.FORMAT_XZ) as source, open(raw, "xb") as target:
+                shutil.copyfileobj(source, target, 4 << 20)
+        except lzma.LZMAError as exc:
+            raise Error("The .xz file is corrupt or not an xz stream.") from exc
+        finally:
+            reader.stdout.close()
+            status = reader.wait()
+        if status:
+            raise Error("Decompression failed.")
+    return raw
+
+
+def progress_tool():
+    pv = shutil.which("pv")
+    if not pv:
+        raise Error("Progress support is missing. Install it with: brew install pv")
+    if not sys.stdin.isatty():
+        raise Error("Run easydd in an interactive terminal.")
+    return pv
 
 
 def write_image(source, image_size, raw_device, pv):
@@ -196,20 +230,26 @@ def write_image(source, image_size, raw_device, pv):
 def main():
     parser = argparse.ArgumentParser(description="Write a raw image to a confirmed external macOS disk.")
     parser.add_argument("--version", action="version", version=f"easydd {VERSION}")
-    parser.add_argument("image", type=Path, help="uncompressed .img or .iso file")
+    parser.add_argument("image", type=Path, help=".img or .iso file, optionally .xz-compressed")
     args = parser.parse_args()
     if sys.platform != "darwin":
         raise Error("easydd supports macOS only.")
     if os.geteuid() == 0:
         raise Error("Run easydd as your normal user; it requests sudo only for the write.")
     image = args.image.absolute()
+    if image.name.lower().endswith(COMPRESSED):
+        pv = progress_tool()
+        # Beside the source, so the source-disk protection covers the decompressed copy.
+        with tempfile.TemporaryDirectory(prefix=".easydd-", dir=image.parent) as directory:
+            print(f"Decompressing {label(image.name)}", flush=True)
+            return flash(decompress(image, Path(directory), pv))
+    flash(image)
+
+
+def flash(image):
     with_source, metadata = validate_image(image)
     with with_source as source:
-        pv = shutil.which("pv")
-        if not pv:
-            raise Error("Progress support is missing. Install it with: brew install pv")
-        if not sys.stdin.isatty():
-            raise Error("Run easydd in an interactive terminal.")
+        pv = progress_tool()
         disks = eligible_disks(image, metadata.st_size)
         if not disks:
             raise Error("No eligible external disks. Targets must be writable, large enough, and separate from the startup/source disks.")

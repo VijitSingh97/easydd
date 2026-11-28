@@ -1,2 +1,2 @@
 #compdef easydd
-_files -g '*.(img|iso)(-.)'
+_files -g '*.(img|iso)(|.xz)(-.)'
