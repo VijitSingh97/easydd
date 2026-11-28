@@ -16,7 +16,7 @@ import tempfile
 VERSION = "0.0.6"
 COMPRESSED = (".img.xz", ".iso.xz")
 FREE_RESERVE = 1 << 30
-NO_DISKS ="No eligible external disks. Targets must be writable, large enough, and separate from the startup/source disks."
+NO_DISKS = "No eligible external disks. Targets must be writable, large enough, and separate from the startup/source disks."
 DISKUTIL = "/usr/sbin/diskutil"
 WHOLE_DISK = re.compile(r"disk[0-9]+\Z")
 PARTITION = re.compile(r"/dev/disk[0-9]+(?:s[0-9]+)*\Z")
