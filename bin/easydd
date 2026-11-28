@@ -13,8 +13,9 @@ import subprocess
 import sys
 import tempfile
 
-VERSION = "0.0.4"
+VERSION = "0.0.5"
 COMPRESSED = (".img.xz", ".iso.xz")
+NO_DISKS = "No eligible external disks. Targets must be writable, large enough, and separate from the startup/source disks."
 DISKUTIL = "/usr/sbin/diskutil"
 WHOLE_DISK = re.compile(r"disk[0-9]+\Z")
 PARTITION = re.compile(r"/dev/disk[0-9]+(?:s[0-9]+)*\Z")
@@ -145,10 +146,14 @@ def size_label(size):
     return f"{size / 1_000_000_000:.2f} GB"
 
 
+def open_file(path, buffering=-1):
+    return os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), "rb", buffering)
+
+
 def validate_image(image):
     if image.suffix.lower() not in (".img", ".iso"):
         raise Error("Invalid file type. Use a raw .img or .iso image, or an .img.xz or .iso.xz file.")
-    source = os.fdopen(os.open(image, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), "rb", buffering=0)
+    source = open_file(image, 0)
     metadata = os.fstat(source.fileno())
     if not stat.S_ISREG(metadata.st_mode) or metadata.st_size == 0 or metadata.st_size % 512:
         source.close()
@@ -166,8 +171,45 @@ def validate_image(image):
     return source, metadata
 
 
+def vli(data, position):
+    value = shift = 0
+    while True:
+        byte = data[position]
+        position += 1
+        value |= (byte & 0x7F) << shift
+        if not byte & 0x80:
+            return value, position
+        shift += 7
+
+
+def xz_floor(image):
+    """A lower bound for the uncompressed size, read from the xz index; 0 if unreadable."""
+    with open_file(image) as source:
+        size = os.fstat(source.fileno()).st_size
+        if size < 32:
+            return 0
+        source.seek(size - 12)
+        footer = source.read(12)
+        index_size = (int.from_bytes(footer[4:8], "little") + 1) * 4
+        if footer[10:] != b"YZ" or index_size > min(size - 24, 1 << 20):
+            return 0
+        source.seek(size - 12 - index_size)
+        index = source.read(index_size)
+    try:
+        records, position = vli(index, 1)
+        total = 0
+        for _ in range(records):
+            _, position = vli(index, position)
+            uncompressed, position = vli(index, position)
+            total += uncompressed
+    except IndexError:
+        return 0
+    # shortcut: last stream only, rounded down so alignment cannot reject early; the real size is rechecked after decompressing.
+    return total - total % 4096 if index[:1] == b"\0" else 0
+
+
 def decompress(image, directory, pv):
-    with os.fdopen(os.open(image, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), "rb") as compressed:
+    with open_file(image) as compressed:
         metadata = os.fstat(compressed.fileno())
         if not stat.S_ISREG(metadata.st_mode):
             raise Error("The image must be a regular file.")
@@ -241,6 +283,8 @@ def main():
     image = args.image.absolute()
     if image.name.lower().endswith(COMPRESSED):
         pv = progress_tool()
+        if not eligible_disks(image, xz_floor(image)):
+            raise Error(NO_DISKS)
         # Beside the source, so the source-disk protection covers the decompressed copy.
         with tempfile.TemporaryDirectory(prefix=".easydd-", dir=image.parent) as directory:
             print(f"Decompressing {label(image.name)}", flush=True)
@@ -254,7 +298,7 @@ def flash(image):
         pv = progress_tool()
         disks = eligible_disks(image, metadata.st_size)
         if not disks:
-            raise Error("No eligible external disks. Targets must be writable, large enough, and separate from the startup/source disks.")
+            raise Error(NO_DISKS)
         print(f"Image: {label(image)} ({size_label(metadata.st_size)})\n")
         for number, disk in enumerate(disks, 1):
             print(f"{number}. {label(disk.get('MediaName') or 'External disk')} | "
