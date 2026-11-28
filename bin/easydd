@@ -13,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 
-VERSION = "0.0.3"
+VERSION = "0.0.4"
 COMPRESSED = (".img.xz", ".iso.xz")
 DISKUTIL = "/usr/sbin/diskutil"
 WHOLE_DISK = re.compile(r"disk[0-9]+\Z")
@@ -232,6 +232,8 @@ def main():
     parser.add_argument("--version", action="version", version=f"easydd {VERSION}")
     parser.add_argument("image", type=Path, help=".img or .iso file, optionally .xz-compressed")
     args = parser.parse_args()
+    # A closed terminal must still delete the decompressed copy and wait for dd, like Ctrl+C.
+    signal.signal(signal.SIGHUP, signal.default_int_handler)
     if sys.platform != "darwin":
         raise Error("easydd supports macOS only.")
     if os.geteuid() == 0:

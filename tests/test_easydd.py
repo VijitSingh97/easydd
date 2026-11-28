@@ -3,6 +3,7 @@ import lzma
 import os
 from pathlib import Path
 import runpy
+import signal
 import subprocess
 import sys
 import tempfile
@@ -157,6 +158,28 @@ class EasyDDTests(unittest.TestCase):
                 EASY["main"]()
         self.assertEqual(seen, [(self.directory, "disk.IMG", raw, 1024)])
         self.assertEqual(calls[0][-2:], ["--size", str(image.stat().st_size)])
+        self.assertEqual(list(self.directory.iterdir()), [image])
+
+    def test_closed_terminal_still_deletes_decompressed_copy(self):
+        image = self.image("disk.img.xz", lzma.compress(b"\0" * 512))
+        # Ignored beforehand, so a missing handler fails the assertion instead of killing the run.
+        self.addCleanup(signal.signal, signal.SIGHUP, signal.signal(signal.SIGHUP, signal.SIG_IGN))
+
+        def hangup(path):
+            self.assertTrue(path.exists())
+            os.kill(os.getpid(), signal.SIGHUP)
+
+        fake_stdin = mock.Mock()
+        fake_stdin.isatty.return_value = True
+        with mock.patch.object(sys, "argv", ["easydd", str(image)]), \
+                mock.patch.object(sys, "platform", "darwin"), \
+                mock.patch.object(sys, "stdin", fake_stdin), \
+                mock.patch.object(os, "geteuid", return_value=501), \
+                mock.patch.object(EASY["shutil"], "which", return_value="/fake/pv"), \
+                mock.patch("builtins.print"), \
+                mock.patch.dict(EASY, {"subprocess": self.passthrough_pv([]), "flash": hangup}):
+            with self.assertRaises(KeyboardInterrupt):
+                EASY["main"]()
         self.assertEqual(list(self.directory.iterdir()), [image])
 
     def test_decompress_rejects_corrupt_truncated_or_failed_xz(self):
