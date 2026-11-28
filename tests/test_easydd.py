@@ -132,6 +132,12 @@ class EasyDDTests(unittest.TestCase):
             return types.SimpleNamespace(stdout=stdin, wait=lambda: status)
         return types.SimpleNamespace(Popen=popen, PIPE=subprocess.PIPE)
 
+    @staticmethod
+    def xz_stub(index):
+        index += b"\0" * (-len(index) % 4) + b"\0\0\0\0"
+        footer = b"\0\0\0\0" + (len(index) // 4 - 1).to_bytes(4, "little") + b"\0\0YZ"
+        return b"\xfd7zXZ\0" + b"\0" * 22 + index + footer
+
     def test_xz_floor_reads_uncompressed_size_without_decompressing(self):
         raw = b"\0" * (4096 * 3 + 512)
         two = lzma.compress(b"\0" * 4096) + lzma.compress(raw)
@@ -148,6 +154,9 @@ class EasyDDTests(unittest.TestCase):
             ("bogus index size", bytes(bogus_footer), 0),
             ("garbage", b"\xfd7zXZ\x00" + b"garbage" * 10, 0),
             ("too short", b"\xfd7zXZ\x00", 0),
+            ("sane stub", self.xz_stub(b"\0\x01\x10\x80\x80\x40"), 1 << 20),
+            ("ten-byte integer", self.xz_stub(b"\0\x01\x10" + b"\x80" * 9 + b"\x01"), 0),
+            ("endless integer", self.xz_stub(b"\0\x01" + b"\xff" * 60000), 0),
         )
         for name, data, expected in cases:
             with self.subTest(name=name):

@@ -172,14 +172,14 @@ def validate_image(image):
 
 
 def vli(data, position):
-    value = shift = 0
-    while True:
+    value = 0
+    for shift in range(0, 63, 7):
         byte = data[position]
         position += 1
         value |= (byte & 0x7F) << shift
         if not byte & 0x80:
             return value, position
-        shift += 7
+    raise IndexError("xz integers are at most 9 bytes")
 
 
 def xz_floor(image):
